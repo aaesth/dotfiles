@@ -1,0 +1,96 @@
+// ===================== Aether sidebar =====================
+.aether { background-color: $bg; border: 1px solid $bg-hi; }
+.amain { padding: 18px 18px 10px 14px; }
+.aex { padding: 18px 18px 14px 18px; }
+.atab { min-width: 16px; background-color: $bg-bar; }
+.atab:hover { background-color: $bg-hi; }
+.atabi { color: $fg-mute; font-size: 14px; }
+.atab:hover .atabi { color: $acc; }
+.atitle { font-size: 34px; font-weight: 700; color: $fg; padding: 2px 2px 4px 2px; }
+
+// Aethershare drop zone
+.drop { min-height: 150px; padding: 18px; border: 2px dashed $acc-dim; background-color: $bg-alt; }
+.drop.ask  { border-style: solid; border-color: $acc; }
+.drop.busy { border-color: $fg-dim; }
+.drop.done { border-style: solid; border-color: $acc; }
+.drop.error { border-style: solid; border-color: $danger; }
+.dicon { font-size: 34px; color: $acc; }
+.drop.error .dicon { color: $danger; }
+.dtitle { font-size: 22px; font-weight: 700; }
+.dsub { color: $fg-dim; font-size: 12px; }
+.dbtns { margin-top: 8px; }
+.dbtn { background-color: $acc-dim; color: $bg; padding: 8px 10px; font-weight: 600; }
+.dbtn label { color: $bg; }
+.dbtn:hover { background-color: $acc; }
+.dbtn.ghost { background-color: $bg-hi; }
+.dbtn.ghost, .dbtn.ghost label { color: $fg-dim; }
+.dbtn.ghost:hover { background-color: $bg; }
+.dbi { font-size: 16px; }
+
+// cards
+.ctitle { font-size: 15px; font-weight: 700; }
+.hint { color: $fg-mute; font-size: 11.5px; }
+.pins { padding: 14px; }
+.pinempty { padding: 14px 0 8px 0; }
+.pei { font-size: 22px; color: $fg-mute; }
+.pin { background-color: $bg-hi; padding: 10px; }
+.pin:hover { background-color: lighten($bg-hi, 4%); }
+.padpin { padding: 10px; }
+.thumb { min-width: 34px; min-height: 34px; background-size: cover; background-position: center; background-color: $bg; }
+.picon { font-size: 18px; color: $acc; min-width: 34px; min-height: 34px; background-color: $bg-alt; }
+.pname { font-weight: 600; font-size: 12.5px; }
+.psub { color: $fg-mute; font-size: 11px; }
+.pinmark { color: $acc-dim; font-size: 12px; }
+
+// servers
+.shead { padding: 6px 2px 0 2px; }
+.srv { background-color: $bg-alt; border: 1px solid $bg-hi; padding: 14px; }
+.srvicon { font-size: 22px; color: $acc; min-width: 40px; min-height: 40px; background-color: $bg-hi; }
+.sname { font-size: 14px; font-weight: 700; }
+.sip { color: $fg-mute; font-size: 11.5px; font-family: "Iosevka", monospace; }
+.state { font-size: 11.5px; font-weight: 600; color: $fg-mute; }
+.state.ok { color: $acc; }
+.state.down { color: $danger; }
+.sup { color: $fg-mute; font-size: 11px; }
+.mlabel { font-size: 11.5px; color: $fg-dim; }
+.mtext { font-size: 11px; color: $fg-mute; font-family: "Iosevka", monospace; }
+progressbar.bar trough { background-color: $bg-hi; min-height: 5px; }
+progressbar.bar progress { background-color: $acc-dim; min-height: 5px; }
+progressbar.bar.hot progress { background-color: $danger; }
+.chip { font-size: 10.5px; padding: 2px 8px; background-color: $bg-hi; color: $fg-dim; }
+.chip.ok { color: $acc; }
+.chip.bad { color: $danger; }
+.sub { border-top: 1px solid $bg-hi; padding-top: 10px; }
+.subt { font-size: 11.5px; font-weight: 600; color: $fg-dim; }
+.row { background-color: $bg; padding: 8px 10px; }
+.dot { font-size: 10px; color: $fg-mute; }
+.dot.ok { color: $acc; }
+.rname { font-weight: 600; font-size: 12.5px; }
+.rsub { color: $fg-mute; font-size: 11px; }
+.rbtn { font-size: 14px; color: $fg-dim; padding: 4px 9px; background-color: $bg-hi; }
+.rbtn:hover { color: $fg; background-color: $bg-alt; }
+.rbtn.armed { background-color: $danger; color: $bg; font-size: 11.5px; font-weight: 700; }
+scrollbar, scrollbar slider { min-width: 0; background-color: transparent; }
+
+// side panel
+.con { padding: 14px; }
+.gsel { padding: 6px 10px; background-color: $bg; }
+.gsel:hover { background-color: $bg-hi; }
+.gsel.on { background-color: $bg-hi; border-left: 2px solid $acc; }
+.conhead { padding-top: 4px; }
+.log { background-color: $bg-bar; padding: 10px; min-height: 380px; }
+.logtxt { font-family: "Iosevka", monospace; font-size: 11px; color: $fg-dim; }
+.cmdrow { background-color: $bg-bar; padding: 8px 10px; border-top: 1px solid $bg-hi; }
+.cmdrow:hover { background-color: $bg-hi; }
+.cmdhint { font-family: "Iosevka", monospace; font-size: 12px; color: $fg-mute; }
+.prompt { color: $acc; font-family: "Iosevka", monospace; font-weight: 700; }
+.cmd { font-family: "Iosevka", monospace; font-size: 12px; color: $fg; caret-color: $acc; }
+.tool { padding: 12px 14px; }
+.lat { font-family: "Iosevka", monospace; font-size: 11.5px; color: $acc; }
+.lat.slow { color: $fg-dim; }
+.lat.down { color: $danger; }
+.latg { color: $acc-dim; background-color: $bg; }
+.tbtn { background-color: $bg-hi; color: $fg-dim; padding: 5px 10px; font-size: 11.5px; }
+.tbtn:hover { color: $fg; background-color: $bg; }
+.chip.svc:hover { color: $fg; }
+.chip.armed { background-color: $danger; color: $bg; font-weight: 700; }

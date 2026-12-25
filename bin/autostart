@@ -1,0 +1,12 @@
+#!/bin/sh
+# session daemons and tray apps, started from ~/.xinitrc
+pw-session start
+/usr/libexec/polkit-gnome-authentication-agent-1 &
+gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1 &
+xsettingsd &
+picom -b
+dunst &
+dwm-status &
+eww daemon &
+(sleep 3; env DOTNET_ROOT="$HOME/.dotnet" otd-daemon) &
+(sleep 4; gsr-ui launch-hide-announce) &

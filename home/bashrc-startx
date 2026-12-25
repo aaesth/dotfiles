@@ -1,0 +1,4 @@
+# append to ~/.bashrc: log in on tty1 -> dwm
+if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
+    exec startx -- -keeptty >"$HOME/.cache/xorg-session.log" 2>&1
+fi

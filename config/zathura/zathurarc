@@ -1,0 +1,7 @@
+include colors
+set font "Iosevka 11"
+set recolor true
+set recolor-keephue true
+set selection-clipboard clipboard
+set guioptions ""
+set adjust-open width

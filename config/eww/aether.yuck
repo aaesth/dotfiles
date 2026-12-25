@@ -1,0 +1,216 @@
+;; Aether sidebar — Super+W / bar icon. Backend: ~/.local/bin/aether
+(defvar aether_open false)
+(defvar aex false)
+(defpoll console :interval "2s" :run-while aex
+  :initial '{"sel":"","name":"","state":"","on":false,"lines":"loading…","players":"","extra":"","list":[],"ok":false}'
+  "aether console")
+(defpoll lat :interval "2s" :run-while aex :initial '{"pve":0,"web":0,"ptero":0}' "aether ping")
+(defvar armed "")
+(defvar share '{"state":"idle","text":"","sub":""}')
+(deflisten pins :initial '{"rows":[],"count":0}' "aether pins")
+(defpoll srv :interval "5s" :run-while aether_open
+  :initial '{"pve":{"online":false,"cpu":0,"mem":0,"memt":"","disk":0,"diskt":"","up":"","load":"","svcs":[],"vms":[]},"web":{"online":false,"cpu":0,"mem":0,"memt":"","disk":0,"diskt":"","up":"","load":"","svcs":[]},"ptero":{"online":false,"cpu":0,"mem":0,"memt":"","disk":0,"diskt":"","up":"","load":"","svcs":[]},"games":{"setup":false,"list":[],"ok":false,"err":""},"loading":true}'
+  "aether servers")
+
+;; ---------- Aethershare ----------
+(defwidget aethershare []
+  (eventbox :ondropped "aether drop '{}'"
+    (box :class "drop ${share.state}"
+    (box :orientation "v" :space-evenly false :spacing 6 :valign "center" :halign "center" :vexpand true :hexpand true
+      (label :class "dicon" :text {share.state == "idle" ? "󰕒" : share.state == "ask" ? "󰈔" : share.state == "busy" ? "󰔟" : share.state == "done" ? "󰄬" : "󰅚"})
+      (label :class "dtitle" :limit-width 26 :text {share.state == "idle" ? "Aethershare" : share.text})
+      (label :class "dsub" :limit-width 40 :text {share.state == "idle" ? "Drag something here" : share.state == "ask" ? "${share.sub} · send to" : share.sub})
+      (box :visible {share.state == "ask"} :class "dbtns" :spacing 8 :space-evenly true
+        (button :class "dbtn" :onclick "aether share server &"
+          (box :space-evenly false :spacing 8 :halign "center" (label :class "dbi" :text "󰒋") (label :text "Server")))
+        (button :class "dbtn" :onclick "aether share phone &"
+          (box :space-evenly false :spacing 8 :halign "center" (label :class "dbi" :text "󰄜") (label :text "Pixel")))
+        (button :class "dbtn ghost" :onclick "aether share cancel &" "Cancel"))))))
+
+;; ---------- Pins ----------
+(defwidget pin [p]
+  (eventbox :onclick {p.id == "" ? "" : "aether pin open ${p.id} &"}
+            :onrightclick {p.id == "" ? "" : "aether pin rm ${p.id} &"}
+            :onmiddleclick {p.id == "" ? "" : "aether pin copy ${p.id} &"}
+            :tooltip {p.id == "" ? "" : "${p.title}\nclick: open · middle: copy · right: unpin"}
+    (box :class {p.id == "" ? "padpin" : "pin"} :orientation "v" :space-evenly false :spacing 8
+      (box :visible {p.id != ""} :space-evenly false :spacing 10
+        (box :visible {p.thumb != ""} :class "thumb" :valign "center" :style "background-image: url('${p.thumb}');")
+        (label :class "picon" :visible {p.thumb == ""} :valign "center" :text {p.icon})
+        (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+          (label :class "pname" :halign "start" :limit-width 17 :text {p.title})
+          (label :class "psub" :halign "start" :limit-width 20 :text {p.sub}))
+        (label :class "pinmark" :valign "start" :text "󰐃")))))
+
+(defwidget pinsbox []
+  (eventbox :ondropped "aether pin add '{}'"
+    (box :class "card pins" :orientation "v" :space-evenly false :spacing 10
+      (box :space-evenly false
+        (label :class "ctitle" :halign "start" :hexpand true :text "Pins")
+        (label :class "hint" :text "drop links & files"))
+      (box :visible {pins.count == 0} :class "pinempty" :orientation "v" :space-evenly false :spacing 4
+        (label :class "pei" :text "󰐃")
+        (label :class "hint" :text "Drag links or files here to pin them"))
+      (for row in {pins.rows}
+        (box :spacing 10 :space-evenly true
+          (for p in row (pin :p p)))))))
+
+;; ---------- Server info ----------
+(defwidget meter [label value text]
+  (box :orientation "v" :space-evenly false :spacing 5
+    (box :space-evenly false
+      (label :class "mlabel" :halign "start" :hexpand true :text label)
+      (label :class "mtext" :text text))
+    (progress :class "bar ${value >= 85 ? 'hot' : ''}" :value value)))
+
+(defwidget server [icon name ip data]
+  (box :class "srv" :orientation "v" :space-evenly false :spacing 12
+    (box :space-evenly false :spacing 12
+      (label :class "srvicon" :text icon)
+      (box :orientation "v" :space-evenly false :hexpand true :valign "center"
+        (label :class "sname" :halign "start" :text name)
+        (label :class "sip" :halign "start" :text ip))
+      (box :orientation "v" :space-evenly false :valign "center"
+        (label :class "state ${data.online ? 'ok' : srv.loading ? '' : 'down'}" :halign "end"
+               :text {data.online ? "● online" : "● offline"})
+        (label :class "sup" :halign "end" :text {data.online ? "up ${data.up}" : ""})))
+    (box :visible {data.online} :orientation "v" :space-evenly false :spacing 10
+      (meter :label "CPU" :value {data.cpu} :text "${data.cpu}%  ·  load ${data.load}")
+      (meter :label "Memory" :value {data.mem} :text {data.memt})
+      (meter :label "Disk" :value {data.disk} :text {data.diskt})
+      (box :space-evenly false :spacing 6
+        (for s in {data.svcs}
+          (label :class "chip ${s.ok ? 'ok' : 'bad'}" :text "${s.ok ? '●' : '○'} ${s.name}"))))
+    (children)))
+
+(defwidget vmrow [v]
+  (box :class "row" :space-evenly false :spacing 10
+    (label :class "dot ${v.on ? 'ok' : 'off'}" :valign "center" :text "●")
+    (box :orientation "v" :space-evenly false :hexpand true
+      (label :class "rname" :halign "start" :text "${v.name}")
+      (label :class "rsub" :halign "start" :text {v.on ? "#${v.id} · ${v.cpu}% cpu · ${v.mem} · ${v.up}" : "#${v.id} · stopped · ${v.mem}"}))
+    (button :class "rbtn ${armed == 'vm${v.id}' ? 'armed' : ''}" :valign "center"
+            :tooltip {v.on ? "shut down (click twice)" : "start"}
+            :onclick {v.on ? (armed == "vm${v.id}" ? "eww update armed=''; aether vm ${v.id} shutdown &" : "eww update armed=vm${v.id}") : "aether vm ${v.id} start &"}
+      {v.on ? (armed == "vm${v.id}" ? "stop?" : "󰓛") : "󰐊"})))
+
+(defwidget gamerow [g]
+  (box :class "row" :space-evenly false :spacing 10
+    (label :class "dot ${g.on ? 'ok' : 'off'}" :valign "center" :text "●")
+    (box :orientation "v" :space-evenly false :hexpand true
+      (label :class "rname" :halign "start" :limit-width 24 :text {g.name})
+      (label :class "rsub" :halign "start" :text {g.on ? "${g.state} · ${g.cpu}% cpu · ${g.mem}" : g.state}))
+    (button :class "rbtn ${armed == 'g${g.id}' ? 'armed' : ''}" :valign "center"
+            :tooltip {g.on ? "stop (click twice)" : "start"}
+            :onclick {g.on ? (armed == "g${g.id}" ? "eww update armed=''; aether game ${g.id} stop &" : "eww update armed=g${g.id}") : "aether game ${g.id} start &"}
+      {g.on ? (armed == "g${g.id}" ? "stop?" : "󰓛") : "󰐊"})))
+
+(defwidget servers []
+  (box :orientation "v" :space-evenly false :spacing 10
+    (box :class "shead" :space-evenly false
+      (label :class "ctitle" :halign "start" :hexpand true :text "Server Info")
+      (label :class "hint" :text {srv.loading ? "connecting…" : "live · 5s"}))
+    (server :icon "󰒋" :name "Proxmox" :ip "pve · 192.168.1.10" :data {srv.pve}
+      (box :class "sub" :orientation "v" :space-evenly false :spacing 6
+        (label :class "subt" :halign "start" :text "Virtual machines")
+        (for v in {srv.pve.vms} (vmrow :v v))))
+    (server :icon "󰖟" :name "Ubuntu Web" :ip "ubuntuweb · 192.168.1.20" :data {srv.web})
+    (server :icon "󰊴" :name "Pterodactyl" :ip "ubuntu-tb · 192.168.1.30" :data {srv.ptero}
+      (box :class "sub" :orientation "v" :space-evenly false :spacing 6
+        (label :class "subt" :halign "start" :text "Game servers")
+        (label :visible {!srv.games.setup} :class "hint" :halign "start" :wrap true
+               :text "Run ~/.local/src/rice/aether-setup.sh once to link Wings")
+        (label :visible {srv.games.setup && !srv.games.ok} :class "hint" :halign "start" :text "Wings unreachable ${srv.games.err}")
+        (for g in {srv.games.list} (gamerow :g g))))))
+
+(defwidget aetherpanel []
+  (box :class "aether" :space-evenly false
+    (eventbox :class "atab" :onclick "aether side &" :tooltip {aex ? "hide console & tools" : "console & tools"}
+      (label :class "atabi" :valign "center" :text {aex ? "󰅂" : "󰅁"}))
+    (box :class "amain" :orientation "v" :space-evenly false :spacing 12 :hexpand true
+      (label :class "atitle" :halign "start" :text "Aether")
+      (aethershare)
+      (pinsbox)
+      (scroll :vscroll true :hscroll false :vexpand true
+        (servers)))))
+
+(defwindow aether
+  :monitor 0
+  :geometry (geometry :x "-10px" :y "44px" :width "436px" :height "1300px" :anchor "top right")
+  :stacking "fg"
+  :wm-ignore true
+  (aetherpanel))
+
+;; ================= side panel (arrow on the sidebar's left edge) =================
+(defwidget gamechip [g]
+  (button :class "gsel ${g.sel ? 'on' : ''}" :onclick "aether console sel ${g.id} &"
+    (box :space-evenly false :spacing 8
+      (label :class "dot ${g.on ? 'ok' : 'off'}" :text "●")
+      (label :halign "start" :limit-width 34 :text {g.name}))))
+
+(defwidget consolebox []
+  (box :class "card con" :orientation "v" :space-evenly false :spacing 10
+    (box :space-evenly false
+      (label :class "ctitle" :halign "start" :hexpand true :text "Console")
+      (label :class "hint" :text {console.players != "" ? "󰀄 ${console.players}  ${console.extra}" : console.state}))
+    (scroll :vscroll true :hscroll false :height 150
+      (box :orientation "v" :space-evenly false :spacing 2
+        (for g in {console.list} (gamechip :g g))))
+    (box :class "conhead" :space-evenly false :spacing 8
+      (label :class "dot ${console.on ? 'ok' : 'off'}" :text "●")
+      (label :class "rname" :halign "start" :hexpand true :limit-width 30 :text {console.name})
+      (button :class "rbtn" :tooltip "start" :visible {!console.on && console.sel != ""}
+              :onclick "aether game ${console.sel} start &" "󰐊")
+      (button :class "rbtn" :tooltip "restart" :visible {console.on}
+              :onclick "aether game ${console.sel} restart &" "󰑓")
+      (button :class "rbtn ${armed == 'c${console.sel}' ? 'armed' : ''}" :visible {console.on} :tooltip "stop (click twice)"
+              :onclick {armed == "c${console.sel}" ? "eww update armed=''; aether game ${console.sel} stop &" : "eww update armed=c${console.sel}"}
+              {armed == "c${console.sel}" ? "stop?" : "󰓛"}))
+    (box :class "log" :orientation "v" :vexpand true
+      (label :class "logtxt" :halign "start" :valign "end" :xalign 0 :vexpand true :text {console.lines}))
+    (button :class "cmdrow" :onclick "aether prompt &" :tooltip "send a console command (Enter = send, Esc = cancel)"
+      (box :space-evenly false :spacing 8
+        (label :class "prompt" :text "›")
+        (label :class "cmdhint" :halign "start" :hexpand true :text "send a command to ${console.name}…")))))
+
+(defwidget svcchip [host s]
+  (eventbox :onclick {armed == "s${host}${s}" ? "eww update armed=''; aether svc ${host} ${s} restart &" : "eww update armed=s${host}${s}"}
+            :onrightclick "aether svc ${host} ${s} logs &"
+            :tooltip "click twice: restart ${s} · right-click: live logs"
+    (label :class "chip svc ${armed == 's${host}${s}' ? 'armed' : ''}"
+           :text {armed == "s${host}${s}" ? "restart ${s}?" : "󰑓 ${s}"})))
+
+(defwidget hosttool [name host ip ms svcs]
+  (box :class "srv tool" :orientation "v" :space-evenly false :spacing 10
+    (box :space-evenly false :spacing 10
+      (box :orientation "v" :space-evenly false :hexpand true
+        (label :class "sname" :halign "start" :text name)
+        (label :class "sip" :halign "start" :text ip))
+      (box :orientation "v" :space-evenly false :valign "center"
+        (label :class "lat ${ms < 0 ? 'down' : ms > 20 ? 'slow' : ''}" :halign "end" :text {ms < 0 ? "timeout" : "${ms} ms"})
+        (graph :class "latg" :value {ms < 0 ? 0 : ms} :time-range "60s" :min 0 :max 10 :dynamic true
+               :thickness 2 :width 110 :height 26)))
+    (box :space-evenly false :spacing 6
+      (button :class "tbtn" :onclick "alacritty --class aether-term -T 'ssh ${host}' -e ssh ${host} &" "󰆍 ssh")
+      (button :class "tbtn" :onclick "alacritty --class aether-term -T 'journal · ${host}' -e ssh -t ${host} 'journalctl -f -n 200' &" "󰦪 logs")
+      (button :class "tbtn" :onclick "alacritty --class aether-term -T 'htop · ${host}' -e ssh -t ${host} htop &" "󰍛 htop"))
+    (box :space-evenly false :spacing 6
+      (for s in svcs (svcchip :host host :s s)))))
+
+(defwidget aetherxpanel []
+  (box :class "aether aex" :orientation "v" :space-evenly false :spacing 12
+    (label :class "atitle" :halign "start" :text "Control")
+    (consolebox)
+    (box :class "shead" :space-evenly false
+      (label :class "ctitle" :halign "start" :hexpand true :text "Server tools")
+      (label :class "hint" :text "latency · 60s"))
+    (hosttool :name "Proxmox" :host "pve" :ip "192.168.1.10" :ms {lat.pve} :svcs '["pveproxy","pvedaemon"]')
+    (hosttool :name "Ubuntu Web" :host "web" :ip "192.168.1.20" :ms {lat.web} :svcs '["caddy"]')
+    (hosttool :name "Pterodactyl" :host "ptero" :ip "192.168.1.30" :ms {lat.ptero} :svcs '["wings","nginx","mariadb"]')))
+
+(defwindow aetherx
+  :monitor 0
+  :geometry (geometry :x "-456px" :y "44px" :width "460px" :height "1300px" :anchor "top right")
+  :stacking "fg"
+  :wm-ignore true
+  (aetherxpanel))

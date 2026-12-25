@@ -1,0 +1,16 @@
+#!/bin/sh
+# streams 24 bar heights (0-100) as a JSON array while the media popup is open (~/.cache/rice/viz-on)
+flag="$HOME/.cache/rice/viz-on"; conf="$HOME/.config/cava/eww"
+zero='[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]'
+echo "$zero"
+command -v cava >/dev/null || { while :; do sleep 3600; done; }
+while :; do
+    if [ -f "$flag" ]; then
+        cava -p "$conf" 2>/dev/null | while IFS= read -r line; do
+            [ -f "$flag" ] || break
+            echo "[${line%;}]"
+        done
+        echo "$zero"
+    fi
+    sleep 0.3
+done

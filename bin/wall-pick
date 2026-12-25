@@ -1,0 +1,5 @@
+#!/bin/sh
+# pick a wallpaper from ~/Pictures/walls with dmenu, then re-theme everything
+dir="$HOME/Pictures/walls"
+choice=$(ls "$dir" | dmenu-wal -i -p "wallpaper") || exit 0
+[ -n "$choice" ] && theme "$dir/$choice" && notify-send -i "$dir/$choice" "Theme" "$choice"

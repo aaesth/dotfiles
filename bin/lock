@@ -1,0 +1,25 @@
+#!/bin/sh
+# lock — i3lock-color in the wallpaper palette (falls back to plain i3lock)
+pal="$HOME/.cache/rice/palette.json"
+g() { jq -r ".$1" "$pal" 2>/dev/null | tr -d '#'; }
+bg=$(g bg); fg=$(g fg); dim=$(g fg_dim); hi=$(g bg_hi); acc=$(g acc); red=$(g red)
+img="$HOME/.cache/rice/lock.png"
+wall=$(cat "$HOME/.cache/wallpaper" 2>/dev/null)
+if [ -f "$wall" ] && { [ ! -f "$img" ] || [ "$wall" -nt "$img" ] || [ "$pal" -nt "$img" ]; }; then
+    # darkened, blurred copy of the wallpaper sized to the whole X screen
+    geo=$(xrandr 2>/dev/null | awk '/current/{gsub(",","",$10); print $8"x"$10; exit}')
+    magick "$wall" -resize "${geo:-2560x1440}^" -gravity center -extent "${geo:-2560x1440}" \
+        -scale 10% -blur 0x3 -resize 1000% -fill "#$bg" -colorize 45% "$img" 2>/dev/null
+fi
+if i3lock --version 2>&1 | grep -qi color; then
+    exec i3lock -n ${img:+-i "$img"} -c "$bg" \
+        --inside-color="${bg}cc" --ring-color="${hi}ff" --line-uses-inside \
+        --keyhl-color="${acc}ff" --bshl-color="${red}ff" --separator-color="00000000" \
+        --insidever-color="${bg}cc" --ringver-color="${acc}ff" --insidewrong-color="${bg}cc" --ringwrong-color="${red}ff" \
+        --verif-color="${fg}ff" --wrong-color="${red}ff" --time-color="${fg}ff" --date-color="${dim}ff" \
+        --layout-color="${dim}ff" --radius=110 --ring-width=6 --indicator --clock \
+        --time-str="%-I:%M %p" --date-str="%A, %d %B" --time-font="Inter" --date-font="Inter" \
+        --verif-text="" --wrong-text="nope" --noinput-text="" --time-size=34 --date-size=14
+else
+    exec i3lock -n -c "$bg"
+fi

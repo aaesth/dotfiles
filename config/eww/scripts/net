@@ -1,0 +1,16 @@
+#!/bin/sh
+# prints JSON {icon,name,detail} for the active non-virtual interface
+for i in /sys/class/net/*; do
+    n=${i##*/}
+    case "$n" in lo|vir*|veth*|docker*|br-*|tun*|tap*) continue ;; esac
+    [ "$(cat "$i/operstate" 2>/dev/null)" = up ] || continue
+    ip=$(ip -4 -o addr show "$n" | awk '{print $4}' | cut -d/ -f1 | head -n1)
+    if [ -d "$i/wireless" ]; then
+        ssid=$(iw dev "$n" link 2>/dev/null | sed -n 's/.*SSID: //p')
+        printf '{"icon":"%s","name":"%s","detail":"%s"}\n' "WIFI" "${ssid:-Wi-Fi}" "$ip"
+    else
+        printf '{"icon":"%s","name":"%s","detail":"%s"}\n' "ETH" "Ethernet" "${ip:-$n}"
+    fi
+    exit 0
+done
+printf '{"icon":"OFF","name":"Offline","detail":"no connection"}\n'

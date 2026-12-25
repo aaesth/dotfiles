@@ -1,0 +1,12 @@
+#!/bin/sh
+# {"temp":C,"freq":GHz,"name":"..."} (coretemp package sensor)
+t=0
+for h in /sys/class/hwmon/hwmon*; do
+    [ "$(cat $h/name)" = coretemp ] || [ "$(cat $h/name)" = k10temp ] || continue
+    for l in $h/temp*_label; do
+        case "$(cat $l)" in "Package id 0"|Tctl|Tdie) t=$(( $(cat ${l%_label}_input) / 1000 )); break 2 ;; esac
+    done
+done
+f=$(awk '/MHz/{s+=$4;n++} END{if(n) printf "%.1f", s/n/1000; else print 0}' /proc/cpuinfo)
+n=$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo | sed 's/(R)//g; s/(TM)//g; s/ CPU//; s/ @.*//; s/^ *//; s/[0-9]*th Gen //; s/Intel Core //')
+printf '{"temp":%s,"freq":"%s","name":"%s"}\n' "$t" "$f" "$n"

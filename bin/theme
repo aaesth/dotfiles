@@ -1,0 +1,45 @@
+#!/bin/sh
+# theme [image]   — set wallpaper + regenerate every app's colors from it
+# theme --restore — re-apply last wallpaper/colors (used at login)
+set -e
+last="$HOME/.cache/wallpaper"
+if [ "$1" = "--restore" ] || [ -z "$1" ]; then
+    img=$(cat "$last" 2>/dev/null || true)
+    [ -f "$img" ] || img=$(ls "$HOME"/Pictures/walls/* | head -n1)
+else
+    img=$(realpath "$1")
+fi
+[ -f "$img" ] || { echo "theme: no such image: $img" >&2; exit 1; }
+echo "$img" > "$last"
+
+xwallpaper --zoom "$img" 2>/dev/null || true
+# -n: we set the wallpaper ourselves, -e: we handle reloads ourselves, -q quiet
+wal -i "$img" -n -e -q
+rice-gen
+
+# X resources (dwm colors, cursor, xft) -> live reload dwm
+xrdb -merge "$HOME/.cache/rice/dwm.Xresources" 2>/dev/null || true
+[ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
+xsetroot -name "dwm:reload" 2>/dev/null || true
+pkill -USR1 -f dwm-status 2>/dev/null || true
+
+# notifications
+if pgrep -x dunst >/dev/null; then pkill -x dunst; sleep 0.2; fi
+setsid -f dunst >/dev/null 2>&1
+
+# eww hot-reloads on scss change; poke it anyway
+eww reload >/dev/null 2>&1 || true
+
+# GTK: bounce the theme name so running GTK apps reload gtk.css
+if pgrep -x xsettingsd >/dev/null; then
+    sed -i 's|^Net/ThemeName .*|Net/ThemeName "Adwaita"|' "$HOME/.config/xsettingsd/xsettingsd.conf"
+    pkill -HUP -x xsettingsd; sleep 0.3
+    sed -i 's|^Net/ThemeName .*|Net/ThemeName "adw-gtk3-dark"|' "$HOME/.config/xsettingsd/xsettingsd.conf"
+    pkill -HUP -x xsettingsd
+fi
+
+# Spotify: rewrite spicetify colors, then hot-swap them in the running app (music keeps playing)
+if command -v spicetify >/dev/null && grep -q '^current_theme *= *Wal' "$HOME/.config/spicetify/config-xpui.ini" 2>/dev/null; then
+    spicetify -q refresh -n >/dev/null 2>&1 || true
+    spotify-recolor 2>/dev/null || true   # live: running Spotify reloads its theme CSS
+fi

@@ -1,0 +1,32 @@
+#!/bin/sh
+# popup <name> — toggle an eww popup; opening one closes the others.
+# popups: quicksettings media sysmon calendar power aether
+ALL="quicksettings media sysmon calendar power aether aetherx"
+want="$1"
+cd "$HOME/.config/eww" || exit 1
+pgrep -x eww >/dev/null || { eww daemon; sleep 0.6; }
+open=$(eww active-windows 2>/dev/null | cut -d: -f1)
+was_open=0; echo "$open" | grep -qx "$want" && was_open=1
+for w in $ALL; do
+    echo "$open" | grep -qx "$w" && eww close "$w" >/dev/null 2>&1
+done
+rm -f "$HOME/.cache/rice/viz-on"
+eww update media_open=false sys_open=false cal_open=false power_confirm="" aether_open=false aex=false armed="" >/dev/null 2>&1
+[ "$was_open" = 1 ] && exit 0
+[ -z "$want" ] && exit 0
+case "$want" in
+    media)    touch "$HOME/.cache/rice/viz-on"; eww update media_open=true ;;
+    sysmon)   eww update sys_open=true ;;
+    calendar) eww update cal_open=true ;;
+    aether)   eww update aether_open=true ;;
+esac
+# open on the monitor under the mouse (GDK numbers monitors like `xrandr --listmonitors`)
+eval "$(xdotool getmouselocation --shell 2>/dev/null)"
+mon=$(xrandr --listmonitors 2>/dev/null | awk -v X="${X:-0}" -v Y="${Y:-0}" 'NR>1{
+    split($3,a,/[x+\/]/); w=a[1]; h=a[3]; ox=a[5]; oy=a[6];
+    sub(":","",$1); if (X>=ox && X<ox+w && Y>=oy && Y<oy+h) {print $1, h; exit} }')
+scr=${mon%% *}; mh=${mon##* }
+size=""
+# the Aether sidebar runs the full height of the monitor, under the bar (34px) with 10px gaps
+[ "$want" = aether ] && [ -n "$mh" ] && size="--size 436x$((mh - 34 - 20))" && mkdir -p ~/.cache/aether && echo "${scr:-0} $((mh - 34 - 20))" > ~/.cache/aether/screen
+eww open "$want" ${scr:+--screen "$scr"} $size

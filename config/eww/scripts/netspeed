@@ -1,0 +1,16 @@
+#!/bin/sh
+# {"down":"1.2 MB/s","up":"40 KB/s","downk":KiB/s,"upk":KiB/s,"iface":"eth0"} — 1s sampling
+for i in /sys/class/net/*; do
+    n=${i##*/}
+    case "$n" in lo|vir*|veth*|docker*|br-*|tun*|tap*) continue ;; esac
+    [ "$(cat "$i/operstate" 2>/dev/null)" = up ] && { IF=$n; break; }
+done
+[ -z "$IF" ] && { echo '{"down":"0 B/s","up":"0 B/s","downk":0,"upk":0,"iface":"offline"}'; exit; }
+st="$HOME/.cache/rice/net.$IF"
+rx=$(cat /sys/class/net/$IF/statistics/rx_bytes); tx=$(cat /sys/class/net/$IF/statistics/tx_bytes); now=$(date +%s%N)
+if [ -f "$st" ]; then read prx ptx pnow < "$st"; else prx=$rx; ptx=$tx; pnow=$now; fi
+echo "$rx $tx $now" > "$st"
+awk -v rx=$rx -v tx=$tx -v prx=$prx -v ptx=$ptx -v dt=$(( (now - pnow) / 1000000 )) -v ifn=$IF '
+function h(b){ if(b>=1048576) return sprintf("%.1f MB/s",b/1048576); if(b>=1024) return sprintf("%.0f KB/s",b/1024); return sprintf("%d B/s",b) }
+BEGIN{ if(dt<=0) dt=1000; d=(rx-prx)*1000/dt; u=(tx-ptx)*1000/dt; if(d<0)d=0; if(u<0)u=0;
+  printf "{\"down\":\"%s\",\"up\":\"%s\",\"downk\":%d,\"upk\":%d,\"iface\":\"%s\"}\n", h(d), h(u), d/1024, u/1024, ifn }'

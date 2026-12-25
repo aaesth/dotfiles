@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""spotify-recolor — make the running Spotify reload spicetify's colors.css/user.css in place
+(no restart, music keeps playing). Needs Spotify started with --remote-debugging-port=9224."""
+import base64, json, os, socket, struct, sys, urllib.request
+
+PORT = 9224
+JS = ("document.querySelectorAll('link.userCSS').forEach(l=>{const u=new URL(l.href);"
+      "u.searchParams.set('rice',Date.now());l.href=u.toString();});'ok'")
+
+def ws_eval(ws_url, expr):
+    host_port, path = ws_url[len("ws://"):].split("/", 1)
+    host, port = host_port.split(":")
+    s = socket.create_connection((host, int(port)), timeout=3)
+    key = base64.b64encode(os.urandom(16)).decode()
+    s.sendall((f"GET /{path} HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    resp = b""
+    while b"\r\n\r\n" not in resp:
+        resp += s.recv(1024)
+    if b" 101 " not in resp.split(b"\r\n")[0]:
+        raise RuntimeError("websocket handshake failed")
+    payload = json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": expr}}).encode()
+    mask = os.urandom(4)
+    hdr = bytes([0x81])
+    n = len(payload)
+    hdr += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n)
+    s.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+    s.recv(4096)
+    s.close()
+
+try:
+    targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json", timeout=2))
+except Exception:
+    sys.exit(0)   # Spotify not running (or started without the debug port) — nothing to do
+for t in targets:
+    if t.get("type") == "page" and "webSocketDebuggerUrl" in t:
+        try:
+            ws_eval(t["webSocketDebuggerUrl"], JS)
+        except Exception as e:
+            print("spotify-recolor:", e, file=sys.stderr)

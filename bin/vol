@@ -1,0 +1,14 @@
+#!/bin/sh
+# vol up|down|mute|micmute
+S=@DEFAULT_AUDIO_SINK@
+case "$1" in
+    up)      wpctl set-volume -l 1.0 $S 5%+ ;;
+    down)    wpctl set-volume $S 5%- ;;
+    mute)    wpctl set-mute $S toggle ;;
+    micmute) wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle ;;
+esac
+v=$(wpctl get-volume $S | awk '{printf "%d", $2*100}')
+case "$(wpctl get-volume $S)" in *MUTED*) t="Muted" ;; *) t="Volume $v%" ;; esac
+notify-send -h string:x-dunst-stack-tag:vol -h int:value:"$v" -t 1200 "$t"
+pkill -USR1 -f dwm-status 2>/dev/null
+exit 0

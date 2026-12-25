@@ -1,0 +1,15 @@
+#!/bin/sh
+# follows the active MPRIS player; prints one JSON object per change
+art_dir="$HOME/.cache/rice/art"; mkdir -p "$art_dir"
+emit() { jq -cn --arg s "$1" --arg t "$2" --arg a "$3" --arg r "$4" '{status:$s,title:$t,artist:$a,art:$r}'; }
+emit Stopped "" "" ""
+playerctl --follow metadata --format '{{status}}	{{title}}	{{artist}}	{{mpris:artUrl}}' 2>/dev/null |
+while IFS="	" read -r st ti ar url; do
+    art=""
+    case "$url" in
+        file://*) art=$(printf '%s' "${url#file://}" | sed 's/%20/ /g') ;;
+        http*)    h=$(printf '%s' "$url" | md5sum | cut -c1-16); art="$art_dir/$h"
+                  [ -s "$art" ] || curl -sfL -m 5 -o "$art" "$url" || art="" ;;
+    esac
+    emit "$st" "$ti" "$ar" "$art"
+done

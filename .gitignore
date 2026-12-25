@@ -1,0 +1,5 @@
+*.o
+src/dwm/dwm
+__pycache__/
+*.token
+*.key

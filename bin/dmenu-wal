@@ -1,0 +1,5 @@
+#!/bin/sh
+# dmenu with the current wallpaper colors (reads stdin like normal dmenu)
+. "$HOME/.cache/rice/dmenu.sh" 2>/dev/null
+exec dmenu -fn "Iosevka:size=11" -nb "${DMENU_NB:-#1c1c1c}" -nf "${DMENU_NF:-#888888}" \
+     -sb "${DMENU_SB:-#333333}" -sf "${DMENU_SF:-#eeeeee}" "$@"

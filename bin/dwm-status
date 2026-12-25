@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# bar status (right side): [media] · volume · network · aether · panel · date/time · power
+# Segments are separated by \x1f (invisible; dwm strips it and reports which one was clicked
+# to `bar-click <button> <index>`). The segment names in click order go to ~/.cache/rice/status-segments.
+# SIGUSR1 = refresh now.
+trap 'kill $sp 2>/dev/null' USR1
+ic() { printf "\U$1"; }
+I_VOL=$(ic 000F057E); I_MUTE=$(ic 000F0581); I_ETH=$(ic 000F0200); I_WIFI=$(ic 000F05A9)
+I_AETHER=$(ic 000F048B); I_OFF=$(ic 000F0202); I_PANEL=$(ic 000F0521); I_PLAY=$(ic 000F040A); I_POWER=$(ic 000F0425)
+S=$'\x1f'
+segfile="$HOME/.cache/rice/status-segments"; mkdir -p "${segfile%/*}"
+while :; do
+    vraw=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)
+    v=$(awk '{printf "%d", $2*100}' <<<"$vraw")
+    case "$vraw" in *MUTED*) vol="$I_MUTE  $v" ;; "") vol="$I_MUTE" ;; *) vol="$I_VOL  $v" ;; esac
+    net=$I_OFF
+    for i in /sys/class/net/*; do
+        n=${i##*/}; [ "$n" = lo ] && continue
+        case "$n" in vir*|veth*|docker*|br-*|tun*|tap*) continue ;; esac
+        [ "$(cat "$i/operstate" 2>/dev/null)" = up ] || continue
+        if [ -d "$i/wireless" ]; then net=$I_WIFI; else net=$I_ETH; break; fi
+    done
+    names=""; out=""
+    if [ "$(playerctl status 2>/dev/null)" = Playing ]; then
+        t=$(playerctl metadata --format '{{title}}' 2>/dev/null | cut -c1-32)
+        if [ -n "$t" ]; then out="$I_PLAY  $t     $S"; names="media "; fi
+    fi
+    out+="$vol     $S$net     $S$I_AETHER     $S$I_PANEL     $S$(date '+%a %d %b')   $(date '+%-I:%M %p')     $S$I_POWER "
+    names+="vol net aether panel clock power"
+    echo "$names" > "$segfile"
+    xsetroot -name "$out"
+    sleep 5 & sp=$!; wait $sp
+done

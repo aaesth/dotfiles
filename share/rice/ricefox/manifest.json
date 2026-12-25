@@ -1,0 +1,23 @@
+{
+  "manifest_version": 2,
+  "name": "ricefox",
+  "version": "1.1",
+  "description": "Live wallpaper colors for LibreWolf UI and themed sites (from the dwm rice).",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ricefox@rice.local",
+      "strict_min_version": "115.0"
+    }
+  },
+  "permissions": [
+    "theme",
+    "nativeMessaging",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+#!/bin/sh
+# power <lock|suspend|logout|reboot|shutdown> — first click arms, second click (same button) runs it
+cd "$HOME/.config/eww"
+a="$1"
+if [ "$a" != lock ] && [ "$(eww get power_confirm 2>/dev/null)" != "$a" ]; then
+    eww update power_confirm="$a"
+    exit 0
+fi
+popup power   # close the menu
+sleep 0.15
+case "$a" in
+    lock)     lock ;;
+    suspend)  lock & sleep 0.6; loginctl suspend ;;
+    logout)   pkill -x dwm ;;
+    reboot)   loginctl reboot ;;
+    shutdown) loginctl poweroff ;;
+esac

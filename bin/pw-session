@@ -1,0 +1,16 @@
+#!/bin/sh
+# pw-session start|stop — PipeWire tied to the X session.
+# pipewire itself launches wireplumber (/etc/pipewire/pipewire.conf.d/10-wireplumber.conf)
+# and pipewire-pulse (~/.config/pipewire/pipewire.conf.d/20-pipewire-pulse.conf).
+stop() {
+    pkill -u "$(id -u)" -x wireplumber
+    pkill -u "$(id -u)" -x pipewire-pulse
+    pkill -u "$(id -u)" -x pipewire
+    for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -u "$(id -u)" -x pipewire >/dev/null || break; sleep 0.2; done
+    pkill -9 -u "$(id -u)" -x 'pipewire|pipewire-pulse|wireplumber' 2>/dev/null
+}
+case "$1" in
+    stop) stop ;;
+    *)    stop   # kill leftovers from an earlier login (their sockets are gone)
+          setsid -f pipewire >/dev/null 2>&1 ;;
+esac

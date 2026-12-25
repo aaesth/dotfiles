@@ -1,0 +1,14 @@
+#!/bin/sh
+case "$1" in
+  toggle)
+    if bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bluetoothctl power off >/dev/null
+    else bluetoothctl power on >/dev/null; fi
+    eww -c "$HOME/.config/eww" update bt="$("$0")" ;;
+  *)
+    if bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then
+        dev=$(bluetoothctl devices Connected 2>/dev/null | head -n1 | cut -d' ' -f3-)
+        printf '{"on":true,"text":"%s"}\n' "${dev:-On}"
+    else
+        printf '{"on":false,"text":"Off"}\n'
+    fi ;;
+esac

@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""launcher: dmenu listing installed applications (.desktop files).
+Pick an app to start it, or type any shell command and press Enter (Shift+Enter
+forces the exact typed text) to run that instead. Extra args (e.g. -m 0) go to dmenu."""
+import os, sys, glob, subprocess, re
+
+H = os.path.expanduser("~")
+dirs = [os.path.join(H, ".local/share/applications"),
+        os.path.join(H, ".local/share/flatpak/exports/share/applications"),
+        "/var/lib/flatpak/exports/share/applications",
+        "/usr/local/share/applications", "/usr/share/applications"]
+desktop = os.environ.get("XDG_CURRENT_DESKTOP", "dwm")
+PATH = os.environ.get("PATH", "").split(":")
+
+apps, seen_ids = {}, set()
+for d in dirs:
+    for f in sorted(glob.glob(os.path.join(d, "**/*.desktop"), recursive=True)):
+        fid = os.path.relpath(f, d).replace("/", "-")
+        if fid in seen_ids:          # user/flatpak files override system ones
+            continue
+        seen_ids.add(fid)
+        e, sect = {}, None
+        try:
+            for line in open(f, encoding="utf-8", errors="ignore"):
+                line = line.strip()
+                if line.startswith("["):
+                    sect = line
+                    continue
+                if sect == "[Desktop Entry]" and "=" in line:
+                    k, v = line.split("=", 1)
+                    e.setdefault(k.strip(), v.strip())
+        except OSError:
+            continue
+        if e.get("Type") != "Application" or "Exec" not in e:
+            continue
+        if e.get("NoDisplay", "").lower() == "true" or e.get("Hidden", "").lower() == "true":
+            continue
+        if "OnlyShowIn" in e and desktop not in e["OnlyShowIn"].split(";"):
+            continue
+        if desktop in e.get("NotShowIn", "").split(";"):
+            continue
+        te = e.get("TryExec")
+        if te and not (os.access(te, os.X_OK) if te.startswith("/")
+                       else any(os.access(os.path.join(p, te), os.X_OK) for p in PATH)):
+            continue
+        name = e.get("Name", fid[:-8])
+        if name in apps:             # same name from another file: keep the first
+            continue
+        cmd = re.sub(r"\s*%[fFuUdDnNickvm]", "", e["Exec"]).replace("%%", "%")
+        cmd = re.sub(r"\s*@@[uf]?\b|\s*@@", "", cmd)             # flatpak file-forwarding markers
+        cmd = re.sub(r"\\([\\snrt])", lambda m: {"s": " ", "n": "\n", "r": "\r", "t": "\t"}.get(m[1], "\\"), cmd)
+        apps[name] = (cmd, e.get("Terminal", "").lower() == "true", e.get("Path"))
+
+if "--list" in sys.argv:             # debugging: print what would be shown
+    for n in sorted(apps, key=str.lower):
+        print(f"{n}\t{apps[n][0]}")
+    sys.exit(0)
+
+dm = os.path.join(H, ".local/bin/dmenu-wal")
+p = subprocess.run([dm, "-i", "-p", "run", *sys.argv[1:]],
+                   input="\n".join(sorted(apps, key=str.lower)), capture_output=True, text=True)
+choice = p.stdout.strip()
+if not choice:
+    sys.exit(0)
+
+if choice in apps:
+    cmd, term, cwd = apps[choice]
+    if term:
+        cmd = "alacritty -e " + cmd
+else:
+    cmd, cwd = choice, None           # typed command
+subprocess.Popen(["sh", "-c", cmd], cwd=cwd if cwd and os.path.isdir(cwd) else H,
+                 start_new_session=True, stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -1,0 +1,117 @@
+
+;; ===================== popups (toggled by `popup <name>`) =====================
+(defvar media_open false)
+(defvar sys_open false)
+(defvar cal_open false)
+(defvar power_confirm "")
+
+(deflisten viz :initial "[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]" "scripts/viz")
+(defpoll mpos :interval "1s" :run-while media_open
+  :initial '{"pos":0,"len":0,"p":"0:00","l":"0:00","shuffle":false,"loop":"None"}' "scripts/mpos")
+(defpoll gpu :interval "2s" :run-while sys_open
+  :initial '{"util":0,"temp":0,"mem":0,"memt":1,"memp":0,"power":0,"clock":0,"fan":0,"name":"GPU"}' "scripts/gpu")
+(defpoll cpuinfo :interval "2s" :run-while sys_open :initial '{"temp":0,"freq":"0","name":"CPU"}' "scripts/cpu")
+(defpoll netspeed :interval "1s" :run-while sys_open
+  :initial '{"down":"0 B/s","up":"0 B/s","downk":0,"upk":0,"iface":""}' "scripts/netspeed")
+(defpoll bigtime :interval "1s" :run-while cal_open :initial "" "date '+%-I:%M'")
+(defpoll ampm :interval "10s" :run-while cal_open :initial "" "date '+%p'")
+(defpoll longdate :interval "60s" :run-while cal_open :initial "" "date '+%A, %d %B %Y'")
+
+;; ---------- media player ----------
+(defwidget mediapop []
+  (box :class "pop" :orientation "v" :space-evenly false :spacing 12
+    (box :space-evenly false :spacing 16
+      (box :class "bigart" :style {media.art != "" ? "background-image: url('${media.art}');" : ""}
+        (label :class "noart" :visible {media.art == ""} :text "󰝚"))
+      (box :orientation "v" :space-evenly false :valign "center" :hexpand true :spacing 2
+        (label :class "ptitle" :halign "start" :limit-width 26 :wrap false :text {media.title != "" ? media.title : "Nothing playing"})
+        (label :class "partist" :halign "start" :limit-width 30 :text {media.artist})
+        (label :class "pstatus" :halign "start" :text {media.status})))
+    (box :orientation "v" :space-evenly false :spacing 4
+      (scale :class "seek" :min 0 :max {mpos.len > 0 ? mpos.len : 1} :value {mpos.pos}
+             :onchange "playerctl position {}")
+      (box (label :class "ptime" :halign "start" :text {mpos.p}) (label :class "ptime" :halign "end" :text {mpos.l})))
+    (box :class "pctl" :space-evenly true
+      (button :class "pbtn ${mpos.shuffle ? 'on' : ''}" :onclick "playerctl shuffle toggle" "󰒝")
+      (button :class "pbtn" :onclick "playerctl previous" "󰒮")
+      (button :class "pbtn big" :onclick "playerctl play-pause" {media.status == "Playing" ? "󰏤" : "󰐊"})
+      (button :class "pbtn" :onclick "playerctl next" "󰒭")
+      (button :class "pbtn ${mpos.loop != 'None' ? 'on' : ''}"
+              :onclick {mpos.loop == "None" ? "playerctl loop Playlist" : mpos.loop == "Playlist" ? "playerctl loop Track" : "playerctl loop None"}
+              {mpos.loop == "Track" ? "󰑘" : "󰑖"}))
+    (box :class "viz" :space-evenly true :spacing 3 :height 70
+      (for v in viz
+        (box :class "vcol" :orientation "v" :valign "end" :vexpand true
+          (box :class "vbar" :valign "end" :style "min-height: ${round(v * 0.7, 0)}px;"))))))
+
+;; ---------- system monitor ----------
+(defwidget stat [icon title value sub]
+  (box :space-evenly false :spacing 12
+    (label :class "sicon2" :text icon)
+    (box :orientation "v" :space-evenly false :hexpand true
+      (label :class "stitle" :halign "start" :text title)
+      (label :class "ssub" :halign "start" :limit-width 34 :text sub))
+    (label :class "sval" :valign "center" :text value)))
+
+(defwidget sysmonpop []
+  (box :class "pop" :orientation "v" :space-evenly false :spacing 10
+    (box :class "card" :orientation "v" :space-evenly false :spacing 8
+      (stat :icon "󰻠" :title "CPU" :value "${round(EWW_CPU.avg, 0)}%"
+            :sub "${cpuinfo.name} · ${cpuinfo.freq} GHz · ${cpuinfo.temp}°C")
+      (graph :class "g" :value {EWW_CPU.avg} :time-range "60s" :min 0 :max 100 :width 406 :height 46 :hexpand true :thickness 2 :line-style "round"))
+    (box :class "card" :orientation "v" :space-evenly false :spacing 8
+      (stat :icon "󰢮" :title {gpu.name} :value "${gpu.util}%"
+            :sub "${gpu.temp}°C · ${gpu.power} W · ${gpu.clock} MHz · fan ${gpu.fan}%")
+      (graph :class "g" :value {gpu.util} :time-range "60s" :min 0 :max 100 :width 406 :height 46 :hexpand true :thickness 2 :line-style "round")
+      (box :space-evenly false :spacing 10
+        (label :class "ssub" :text "VRAM")
+        (progress :class "bar" :hexpand true :value {gpu.memp})
+        (label :class "ssub" :text "${round(gpu.mem / 1024, 1)} / ${round(gpu.memt / 1024, 0)} GB")))
+    (box :spacing 10 :space-evenly true
+      (box :class "card" :orientation "v" :space-evenly false :spacing 8
+        (stat :icon "󰍛" :title "Memory" :value "${round(EWW_RAM.used_mem_perc, 0)}%"
+              :sub "${round(EWW_RAM.used_mem / 1073741824, 1)} / ${round(EWW_RAM.total_mem / 1073741824, 0)} GB")
+        (progress :class "bar" :value {EWW_RAM.used_mem_perc}))
+      (box :class "card" :orientation "v" :space-evenly false :spacing 8
+        (stat :icon "󰋊" :title "Disk /" :value "${round(EWW_DISK['/'].used_perc, 0)}%"
+              :sub "${round(EWW_DISK['/'].free / 1073741824, 0)} GB free")
+        (progress :class "bar" :value {EWW_DISK["/"].used_perc})))
+    (box :class "card" :orientation "v" :space-evenly false :spacing 8
+      (box :space-evenly false :spacing 12
+        (label :class "sicon2" :text "󰇚")
+        (box :orientation "v" :space-evenly false :hexpand true
+          (label :class "stitle" :halign "start" :text "Network")
+          (label :class "ssub" :halign "start" :text {netspeed.iface}))
+        (label :class "sval small" :text "󰇚 ${netspeed.down}   󰕒 ${netspeed.up}"))
+      (graph :class "g" :value {netspeed.downk} :time-range "60s" :min 0 :dynamic true :width 406 :height 40 :hexpand true :thickness 2 :line-style "round"))))
+
+;; ---------- calendar ----------
+(defwidget calpop []
+  (box :class "pop" :orientation "v" :space-evenly false :spacing 6
+    (box :space-evenly false :spacing 8 :halign "start"
+      (label :class "bigtime" :text bigtime)
+      (label :class "ampm" :valign "end" :text ampm))
+    (label :class "longdate" :halign "start" :text longdate)
+    (box :class "card cal" (calendar :show-week-numbers false))))
+
+;; ---------- power ----------
+(defwidget pbutton [action icon label]
+  (button :class "powbtn ${power_confirm == action ? 'armed' : ''}" :onclick "power ${action} &"
+    (box :orientation "v" :space-evenly false :spacing 10
+      (label :class "powicon" :text icon)
+      (label :class "powlabel" :text {power_confirm == action ? "again" : label}))))
+
+(defwidget powerpop []
+  (box :class "pop" :orientation "v" :space-evenly false :spacing 12
+    (box :spacing 10 :space-evenly true
+      (pbutton :action "lock"     :icon "󰌾"   :label "Lock")
+      (pbutton :action "suspend"  :icon "󰒲"  :label "Sleep")
+      (pbutton :action "logout"   :icon "󰍃" :label "Log out")
+      (pbutton :action "reboot"   :icon "󰜉" :label "Reboot")
+      (pbutton :action "shutdown" :icon "󰐥"  :label "Shut down"))
+    (label :class "ssub" :text {power_confirm == "" ? "Super+Escape to close" : "click ${power_confirm} again to confirm"})))
+
+(defwindow media    :monitor 0 :geometry (geometry :x "10px" :y "44px" :width "440px" :height "1px" :anchor "top right") :stacking "fg" :wm-ignore true (mediapop))
+(defwindow sysmon   :monitor 0 :geometry (geometry :x "10px" :y "44px" :width "440px" :height "1px" :anchor "top right") :stacking "fg" :wm-ignore true (sysmonpop))
+(defwindow calendar :monitor 0 :geometry (geometry :x "10px" :y "44px" :width "340px" :height "1px" :anchor "top right") :stacking "fg" :wm-ignore true (calpop))
+(defwindow power    :monitor 0 :geometry (geometry :width "620px" :height "1px" :anchor "center") :stacking "fg" :wm-ignore true (powerpop))

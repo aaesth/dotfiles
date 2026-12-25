@@ -1,0 +1,21 @@
+#!/bin/sh
+# bar-click <button> <segment-index> — called by dwm when the status text is clicked
+btn=$1; idx=$2
+set -- $(cat "$HOME/.cache/rice/status-segments" 2>/dev/null)
+i=0; seg=""
+for s in "$@"; do [ "$i" = "$idx" ] && seg=$s; i=$((i+1)); done
+case "$seg:$btn" in
+    media:1)   popup media ;;
+    media:2)   playerctl play-pause ;;
+    media:3)   playerctl next ;;
+    vol:1)     vol mute ;;
+    vol:3)     pavucontrol & ;;
+    vol:4|media:4|*:4) vol up ;;
+    vol:5|media:5|*:5) vol down ;;
+    net:1)     popup sysmon ;;
+    aether:1)  popup aether ;;
+    panel:1)   popup quicksettings ;;
+    clock:1)   popup calendar ;;
+    power:1)   popup power ;;
+    *:3)       pavucontrol & ;;
+esac

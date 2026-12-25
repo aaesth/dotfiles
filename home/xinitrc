@@ -1,0 +1,33 @@
+#!/bin/sh
+# started by `startx` from tty1 (see ~/.bashrc)
+
+# need a session bus (pipewire, notifications, portals, keyring)
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+    exec dbus-run-session -- sh "$HOME/.xinitrc"
+fi
+
+export PATH="$HOME/.local/bin:$PATH"
+export XDG_CURRENT_DESKTOP=dwm
+export XDG_SESSION_TYPE=x11
+export QT_QPA_PLATFORMTHEME=qt6ct
+export XCURSOR_THEME=Reimu
+export XCURSOR_SIZE=24
+export _JAVA_AWT_WM_NONREPARENTING=1
+export TERMINAL=alacritty
+export MOZ_USE_XINPUT2=1        # Firefox/LibreWolf: smooth/pixel scrolling on X11
+
+monitors
+# NVIDIA on X syncs OpenGL to ONE monitor; default is the 60Hz HDMI. Sync to the 165Hz primary instead.
+export __GL_SYNC_DISPLAY_DEVICE="$(xrandr | awk '/ connected primary/{print $1}')"
+export __GL_MaxFramesAllowed=1
+xset s off -dpms
+xset r rate 250 40
+xsetroot -cursor_name left_ptr
+xrdb -merge "$HOME/.Xresources" 2>/dev/null
+theme --restore
+dbus-update-activation-environment --all 2>/dev/null
+autostart
+
+dwm 2>>"$HOME/.cache/dwm.log"
+# logout: stop session daemons so the next login starts clean
+pw-session stop

@@ -1,0 +1,3 @@
+#!/bin/sh
+# lets GLib/gio open Terminal=true apps (nvim etc.) in alacritty
+exec alacritty -e "$@"

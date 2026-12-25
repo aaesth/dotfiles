@@ -1,0 +1,77 @@
+
+;; quick settings panel — toggled by clicking the bar status or super+n
+(defpoll net   :interval "5s" :initial '{"icon":"OFF","name":"…","detail":""}' "scripts/net")
+(defpoll bt    :interval "4s" :initial '{"on":false,"text":"Off"}' "scripts/bt")
+(defpoll vol   :interval "1s" :initial '{"v":0,"muted":false}' "scripts/vol get")
+(defpoll mic   :interval "2s" :initial '{"v":0,"muted":false}' "scripts/vol micget")
+(defpoll dnd   :interval "2s" :initial "false" "scripts/dnd")
+(defpoll night :interval "3s" :initial "false" "scripts/night")
+(defpoll day   :interval "30s" "date '+%A, %d %B'")
+(defpoll up    :interval "60s" "uptime -p | sed 's/^up //'")
+(deflisten media :initial '{"status":"Stopped","title":"","artist":"","art":""}' "scripts/media")
+
+(defwidget tile [icon title sub onclick active]
+  (button :class "tile ${active ? 'on' : ''}" :onclick onclick
+    (box :space-evenly false :spacing 14
+      (label :class "ticon" :text icon)
+      (box :orientation "v" :space-evenly false :valign "center"
+        (label :class "ttitle" :halign "start" :text title)
+        (label :class "tsub" :halign "start" :limit-width 18 :text sub)))))
+
+(defwidget slider [label icon value onchange onclick]
+  (box :class "card" :orientation "v" :space-evenly false :spacing 10
+    (box :space-evenly false
+      (label :class "clabel" :halign "start" :hexpand true :text label)
+      (label :class "cval" :text "${value}%"))
+    (box :space-evenly false :spacing 12
+      (button :class "sicon" :onclick onclick icon)
+      (scale :class "bar" :hexpand true :min 0 :max 101 :value value :onchange onchange))))
+
+(defwidget qs []
+  (box :class "panel" :orientation "v" :space-evenly false :spacing 10
+    (box :class "head" :orientation "v" :space-evenly false
+      (label :class "day" :halign "start" :text day)
+      (label :class "up" :halign "start" :text "up ${up}"))
+    (box :spacing 10 :space-evenly true
+      (tile :icon {net.icon == "ETH" ? "󰈀" : net.icon == "WIFI" ? "󰖩" : "󰈂"}
+            :title {net.name} :sub {net.detail} :onclick "alacritty -e sh -c 'ip -br a; read x' &" :active {net.icon != "OFF"})
+      (tile :icon {bt.on ? "󰂯" : "󰂲"} :title "Bluetooth" :sub {bt.text}
+            :onclick "scripts/bt toggle" :active {bt.on}))
+    (box :spacing 10 :space-evenly true
+      (tile :icon {dnd ? "󰂛" : "󰂚"} :title "Do not disturb" :sub {dnd ? "On" : "Off"}
+            :onclick "scripts/dnd toggle" :active dnd)
+      (tile :icon {night ? "󰖔" : "󰖙"} :title "Night light" :sub {night ? "4300K" : "Off"}
+            :onclick "scripts/night toggle" :active night))
+    (box :spacing 10 :space-evenly true
+      (button :class "sq" :onclick "eww close quicksettings; sleep 0.3; shot region &"
+        (box :orientation "v" :space-evenly false (label :class "sqi" :text "󰄀") (label :class "sqt" :text "Capture")))
+      (button :class "sq" :onclick "eww close quicksettings; wall-pick &"
+        (box :orientation "v" :space-evenly false (label :class "sqi" :text "󰈟") (label :class "sqt" :text "Wallpaper")))
+      (button :class "sq" :onclick "eww close quicksettings; pavucontrol &"
+        (box :orientation "v" :space-evenly false (label :class "sqi" :text "󰲠") (label :class "sqt" :text "Mixer"))))
+    (slider :label "Sound" :icon {vol.muted ? "󰖁" : "󰕾"} :value {vol.v}
+            :onchange "wpctl set-volume @DEFAULT_AUDIO_SINK@ {}%; pkill -USR1 -f dwm-status"
+            :onclick "scripts/vol mute")
+    (slider :label "Microphone" :icon {mic.muted ? "󰍭" : "󰍬"} :value {mic.v}
+            :onchange "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ {}%"
+            :onclick "scripts/vol micmute")
+    (box :class "card media" :visible {media.title != ""} :space-evenly false :spacing 14
+      (box :class "art" :style {media.art != "" ? "background-image: url('${media.art}');" : ""}
+        (label :class "noart" :visible {media.art == ""} :text "󰝚"))
+      (box :orientation "v" :space-evenly false :valign "center" :hexpand true
+        (label :class "mtitle" :halign "start" :limit-width 22 :text {media.title})
+        (label :class "martist" :halign "start" :limit-width 26 :text {media.artist}))
+      (box :space-evenly false :spacing 4 :valign "center"
+        (button :class "mbtn" :onclick "playerctl previous" "󰒮")
+        (button :class "mbtn" :onclick "playerctl play-pause" {media.status == "Playing" ? "󰏤" : "󰐊"})
+        (button :class "mbtn" :onclick "playerctl next" "󰒭")))))
+
+(defwindow quicksettings
+  :monitor 0
+  :geometry (geometry :x "10px" :y "44px" :width "400px" :height "1px" :anchor "top right")
+  :stacking "fg"
+  :wm-ignore true
+  (qs))
+
+(include "./popups.yuck")
+(include "./aether.yuck")

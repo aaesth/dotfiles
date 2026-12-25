@@ -1,0 +1,9 @@
+#!/bin/sh
+f="$HOME/.cache/rice/nightlight"
+up() { eww -c "$HOME/.config/eww" update night="$1"; }
+case "$1" in
+  toggle)
+    if [ -f "$f" ]; then rm -f "$f"; up false; redshift -x >/dev/null 2>&1
+    else touch "$f"; up true; redshift -P -O 4300 >/dev/null 2>&1; fi ;;
+  *) [ -f "$f" ] && echo true || echo false ;;
+esac

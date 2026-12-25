@@ -1,0 +1,14 @@
+#!/bin/sh
+# 2560x1440@165 main (primary) + 1080p portrait on the left, like the KDE layout.
+# NVIDIA's X driver names outputs differently from Wayland (DP-0/DP-2/HDMI-0...), so detect.
+main=""; side=""
+for o in $(xrandr | awk '/ connected/{print $1}'); do
+    if xrandr | awk -v o="$o" '$1==o{f=1;next} /^[^ ]/{f=0} f' | grep -q '2560x1440'; then main=$o; else side=$o; fi
+done
+[ -n "$main" ] || exit 0
+if [ -n "$side" ]; then
+    xrandr --output "$side" --mode 1920x1080 --rotate right --pos 0x0 \
+           --output "$main" --primary --mode 2560x1440 --rate 165 --pos 1080x307
+else
+    xrandr --output "$main" --primary --mode 2560x1440 --rate 165
+fi

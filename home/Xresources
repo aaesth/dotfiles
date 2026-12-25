@@ -1,0 +1,3 @@
+! extra X resources (dwm colors come from ~/.cache/rice/dwm.Xresources)
+Xcursor.theme: Reimu
+Xcursor.size: 24

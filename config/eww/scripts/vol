@@ -1,0 +1,13 @@
+#!/bin/sh
+# vol get|micget -> {"v":N,"muted":bool};  vol mute|micmute -> toggle + push to eww at once
+case "$1" in
+  mute)    wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+           eww -c "$HOME/.config/eww" update vol="$("$0" get)"; pkill -USR1 -f dwm-status; exit ;;
+  micmute) wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+           eww -c "$HOME/.config/eww" update mic="$("$0" micget)"; exit ;;
+esac
+dev=@DEFAULT_AUDIO_SINK@; [ "$1" = micget ] && dev=@DEFAULT_AUDIO_SOURCE@
+out=$(wpctl get-volume $dev 2>/dev/null)
+v=$(echo "$out" | awk '{printf "%d", $2*100}')
+case "$out" in *MUTED*) m=true ;; *) m=false ;; esac
+printf '{"v":%s,"muted":%s}\n' "${v:-0}" "$m"

@@ -1,0 +1,754 @@
+#!/usr/bin/env python3
+"""aether — backend for the Aether sidebar (eww).
+
+  aether drop <uri...>            file(s) dropped on Aethershare -> ask where to send
+  aether share server|phone|cancel
+  aether pin add <uri|text>       pin dropped on Pins
+  aether pin rm <id> | open <id>
+  aether pins                     (deflisten) prints pin rows as JSON whenever pins change
+  aether servers                  (defpoll) server info JSON
+  aether vm <vmid> start|shutdown
+  aether game <uuid> start|stop   Pterodactyl server power (via Wings)
+  aether phone [scan]             show / rediscover the LocalSend phone
+"""
+import concurrent.futures as cf
+import hashlib, json, os, shlex, socket, ssl, subprocess, sys, threading, time
+import urllib.parse, urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+DATA = HOME / ".local/share/aether"
+CACHE = HOME / ".cache/aether"
+CONF = HOME / ".config/aether"
+for d in (DATA, CACHE, CONF, DATA / "thumbs"):
+    d.mkdir(parents=True, exist_ok=True)
+PINS = DATA / "pins.json"
+PENDING = CACHE / "pending.json"
+EWW = ["eww", "-c", os.environ.get("AETHER_EWW", str(HOME / ".config/eww"))]
+
+SERVER_HOST, SERVER_DIR = "web", "/server/files"         # ssh alias from ~/.ssh/config
+WINGS = "http://192.168.1.30:8080"
+WINGS_TOKEN = CONF / "wings.token"                 # "<token_id>.<token>" from /etc/pterodactyl/config.yml
+
+
+def eww_update(**kv):
+    args = [f"{k}={v if isinstance(v, str) else json.dumps(v)}" for k, v in kv.items()]
+    subprocess.run(EWW + ["update", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def notify(title, body="", icon=None):
+    cmd = ["notify-send", "-a", "Aether", title, body]
+    if icon:
+        cmd[1:1] = ["-i", icon]
+    subprocess.run(cmd, stderr=subprocess.DEVNULL)
+
+
+def uri_to_path(u):
+    u = u.strip()
+    if u.startswith("file://"):
+        return urllib.parse.unquote(urllib.parse.urlparse(u).path)
+    return u
+
+
+def split_uris(args):
+    out = []
+    for a in args:
+        for line in a.replace("\r", "").split("\n"):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                out.append(line)
+    return out
+
+
+def human(n):
+    for unit in ("B", "K", "M", "G", "T"):
+        if n < 1024 or unit == "T":
+            return f"{n:.0f}{unit}" if unit in ("B", "K") else f"{n:.1f}{unit}"
+        n /= 1024
+
+
+# ---------------------------------------------------------------- Aethershare
+def share_state(state, text="", sub=""):
+    eww_update(share={"state": state, "text": text, "sub": sub})
+
+
+def cmd_drop(args):
+    paths = [uri_to_path(u) for u in split_uris(args)]
+    files = [p for p in paths if os.path.exists(p)]
+    if not files:
+        share_state("error", "Nothing to send", "drop files or folders")
+        reset_later()
+        return
+    PENDING.write_text(json.dumps(files))
+    size = sum(dir_size(p) for p in files)
+    name = os.path.basename(files[0].rstrip("/")) if len(files) == 1 else f"{len(files)} items"
+    share_state("ask", name, human(size))
+
+
+def dir_size(p):
+    if os.path.isfile(p):
+        return os.path.getsize(p)
+    t = 0
+    for r, _, fs in os.walk(p):
+        for f in fs:
+            try:
+                t += os.path.getsize(os.path.join(r, f))
+            except OSError:
+                pass
+    return t
+
+
+def reset_later(sec=5):
+    # detach so eww's onclick returns immediately
+    if os.fork() == 0:
+        os.setsid()
+        time.sleep(sec)
+        cur = subprocess.run(EWW + ["get", "share"], capture_output=True, text=True).stdout
+        if '"ask"' not in cur and '"busy"' not in cur:
+            share_state("idle")
+        os._exit(0)
+
+
+def cmd_share(args):
+    where = args[0] if args else "cancel"
+    try:
+        files = json.loads(PENDING.read_text())
+    except Exception:
+        files = []
+    if where == "cancel" or not files:
+        PENDING.unlink(missing_ok=True)
+        share_state("idle")
+        return
+    # run the transfer detached so the click returns instantly
+    if os.fork() != 0:
+        return
+    os.setsid()
+    PENDING.unlink(missing_ok=True)
+    name = os.path.basename(files[0].rstrip("/")) if len(files) == 1 else f"{len(files)} items"
+    try:
+        if where == "server":
+            share_state("busy", name, "uploading to server…")
+            chk = subprocess.run(["ssh", "-o", "BatchMode=yes", SERVER_HOST, f"test -d {SERVER_DIR} -a -w {SERVER_DIR}"])
+            if chk.returncode:
+                raise RuntimeError(f"{SERVER_DIR} missing on server — run aether-setup.sh")
+            r = subprocess.run(["scp", "-r", "-q", "-o", "BatchMode=yes", *files, f"{SERVER_HOST}:{SERVER_DIR}/"],
+                               capture_output=True, text=True, timeout=3600)
+            if r.returncode:
+                raise RuntimeError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "scp failed")
+            dest = f"sftp://192.168.1.20{SERVER_DIR}/" + os.path.basename(files[0].rstrip("/"))
+            subprocess.run(["xclip", "-selection", "clipboard"], input=dest.encode())
+            share_state("done", name, "on server · path copied")
+            notify("Uploaded to server", dest)
+        else:
+            share_state("busy", name, "waiting for the phone to accept…")
+            localsend_send(files, lambda s: share_state("busy", name, s))
+            share_state("done", name, "sent to Pixel")
+            notify("Sent to Pixel 9 Pro", name)
+    except Exception as e:
+        share_state("error", name, str(e)[:60])
+        notify("Aethershare failed", str(e))
+    time.sleep(5)
+    share_state("idle")
+    os._exit(0)
+
+
+# ---------------------------------------------------------------- LocalSend (protocol v2)
+LS_PORT = 53317
+PHONE = CACHE / "phone.json"
+LS_CERT, LS_KEY = CONF / "localsend.crt", CONF / "localsend.key"
+
+
+def ls_identity():
+    # newer LocalSend (mTLS) rejects clients without a certificate; fingerprint = sha256 of our cert (DER)
+    if not LS_CERT.exists():
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "36500",
+                        "-subj", "/CN=LocalSend User", "-keyout", str(LS_KEY), "-out", str(LS_CERT)],
+                       capture_output=True, check=True)
+        LS_KEY.chmod(0o600)
+    der = ssl.PEM_cert_to_DER_cert(LS_CERT.read_text())
+    return hashlib.sha256(der).hexdigest()
+
+
+_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+_ctx.check_hostname = False
+_ctx.verify_mode = ssl.CERT_NONE
+_FP = ls_identity()
+_ctx.load_cert_chain(str(LS_CERT), str(LS_KEY))
+
+
+def ls_me():
+    return {"alias": "navi", "version": "2.1", "deviceModel": "Linux", "deviceType": "desktop",
+            "fingerprint": _FP, "port": LS_PORT, "protocol": "https", "download": False}
+
+
+def ls_req(base, path, body=None, raw=None, timeout=5, method=None):
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(base + path, data=data, method=method or ("POST" if data is not None else "GET"))
+    if raw is None and data is not None:
+        req.add_header("Content-Type", "application/json")
+    ctx = _ctx if base.startswith("https") else None
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        b = r.read()
+        return json.loads(b) if b else {}
+
+
+def ls_probe(ip, timeout=1.5):
+    for proto in ("https", "http"):
+        try:
+            info = ls_req(f"{proto}://{ip}:{LS_PORT}", f"/api/localsend/v2/info?fingerprint={_FP}", timeout=timeout)
+            info["ip"], info["base"] = ip, f"{proto}://{ip}:{LS_PORT}"
+            return info
+        except Exception:
+            pass
+    return None
+
+
+def local_subnet():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.168.1.1", 9))
+        return s.getsockname()[0].rsplit(".", 1)[0]
+    finally:
+        s.close()
+
+
+def ls_scan():
+    pre = local_subnet()
+    with cf.ThreadPoolExecutor(254) as ex:
+        found = [r for r in ex.map(ls_probe, [f"{pre}.{i}" for i in range(1, 255)]) if r]
+    found = [f for f in found if f.get("fingerprint") != ls_me()["fingerprint"]]
+    phones = [f for f in found if f.get("deviceType") == "mobile" or "pixel" in (f.get("deviceModel") or "").lower()]
+    pick = (phones or found or [None])[0]
+    if pick:
+        PHONE.write_text(json.dumps(pick))
+    return pick
+
+
+def ls_phone():
+    try:
+        p = json.loads(PHONE.read_text())
+        for _ in range(3):   # a sleeping phone's Wi-Fi can take a few seconds to wake up
+            info = ls_probe(p["ip"], timeout=4)
+            if info:
+                PHONE.write_text(json.dumps(info))
+                return info
+    except Exception:
+        pass
+    return ls_scan()
+
+
+def localsend_send(paths, status):
+    status("looking for the phone…")
+    phone = ls_phone()
+    if not phone:
+        raise RuntimeError("phone not found — open LocalSend on it")
+    files = []
+    for p in paths:
+        if os.path.isdir(p):
+            for r, _, fs in os.walk(p):
+                for f in fs:
+                    full = os.path.join(r, f)
+                    files.append((full, os.path.relpath(full, os.path.dirname(p.rstrip("/")))))
+        else:
+            files.append((p, os.path.basename(p)))
+    meta = {}
+    for i, (full, rel) in enumerate(files):
+        mime = subprocess.run(["file", "-b", "--mime-type", full], capture_output=True, text=True).stdout.strip()
+        meta[f"f{i}"] = {"id": f"f{i}", "fileName": rel, "size": os.path.getsize(full),
+                         "fileType": mime or "application/octet-stream"}
+    status(f"accept on {phone.get('alias', 'phone')}…")
+    try:
+        res = ls_req(phone["base"], "/api/localsend/v2/prepare-upload", {"info": ls_me(), "files": meta}, timeout=120)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError({403: "declined on phone", 409: "phone is busy", 429: "too many requests"}.get(e.code, f"HTTP {e.code}"))
+    sid, tokens = res.get("sessionId"), res.get("files", {})
+    for i, (full, rel) in enumerate(files):
+        fid = f"f{i}"
+        if fid not in tokens:
+            continue
+        status(f"sending {i + 1}/{len(files)}…")
+        q = urllib.parse.urlencode({"sessionId": sid, "fileId": fid, "token": tokens[fid]})
+        with open(full, "rb") as fh:   # streamed, so multi-GB files don't load into RAM
+            req = urllib.request.Request(phone["base"] + f"/api/localsend/v2/upload?{q}", data=fh, method="POST")
+            req.add_header("Content-Length", str(os.path.getsize(full)))
+            req.add_header("Content-Type", "application/octet-stream")
+            ctx = _ctx if phone["base"].startswith("https") else None
+            with urllib.request.urlopen(req, timeout=3600, context=ctx) as r:
+                r.read()
+
+
+def cmd_phone(args):
+    p = ls_scan() if args[:1] == ["scan"] else ls_phone()
+    print(json.dumps(p or {}))
+
+
+# ---------------------------------------------------------------- Pins
+def load_pins():
+    try:
+        return json.loads(PINS.read_text())
+    except Exception:
+        return []
+
+
+def save_pins(p):
+    tmp = PINS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(p, indent=1))
+    tmp.replace(PINS)
+
+
+IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+ICONS = {"link": "\U000F0339", "file": "\U000F0214", "folder": "\U000F024B", "text": "\U000F09A8", "image": "\U000F02E9"}
+
+
+def cmd_pin(args):
+    if not args:
+        return
+    op, rest = args[0], args[1:]
+    pins = load_pins()
+    if op == "add":
+        fetches = []
+        for item in split_uris(rest) or [" ".join(rest)]:
+            add_pin(pins, item, fetches)
+        save_pins(pins)
+        for pid, url in fetches:          # titles fetched after the pin is already visible
+            fetch_title(pid, url)
+    elif op == "rm":
+        save_pins([p for p in pins if p["id"] != rest[0]])
+    elif op == "open":
+        for p in pins:
+            if p["id"] == rest[0]:
+                if p["type"] == "text":
+                    subprocess.run(["xclip", "-selection", "clipboard"], input=p["uri"].encode())
+                    notify("Copied", p["uri"][:80])
+                else:
+                    subprocess.Popen(["xdg-open", p["uri"]], start_new_session=True,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.Popen(["popup"], start_new_session=True)   # close the sidebar
+    elif op == "copy":
+        for p in pins:
+            if p["id"] == rest[0]:
+                subprocess.run(["xclip", "-selection", "clipboard"], input=p["uri"].encode())
+
+
+def add_pin(pins, raw, fetches):
+    raw = raw.strip()
+    if not raw:
+        return
+    pid = hashlib.sha1(raw.encode()).hexdigest()[:10]
+    if any(p["id"] == pid for p in pins):
+        return
+    pin = {"id": pid, "uri": raw, "thumb": ""}
+    path = uri_to_path(raw) if raw.startswith("file://") or raw.startswith("/") else None
+    if path and os.path.exists(path):
+        pin["uri"] = path
+        pin["title"] = os.path.basename(path.rstrip("/")) or path
+        pin["sub"] = os.path.dirname(path).replace(str(HOME), "~")
+        if os.path.isdir(path):
+            pin["type"] = "folder"
+        elif path.lower().endswith(IMG_EXT):
+            pin["type"] = "image"
+            th = DATA / "thumbs" / f"{pid}.png"
+            subprocess.run(["magick", path + "[0]", "-thumbnail", "96x96^", "-gravity", "center",
+                            "-extent", "96x96", str(th)], stderr=subprocess.DEVNULL)
+            pin["thumb"] = str(th) if th.exists() else ""
+        else:
+            pin["type"] = "file"
+    elif raw.startswith(("http://", "https://")):
+        u = urllib.parse.urlparse(raw)
+        pin.update(type="link", title=u.netloc.removeprefix("www."), sub=u.netloc.removeprefix("www."))
+        fetches.append((pid, raw))
+    else:
+        pin.update(type="text", title=raw.splitlines()[0][:60], sub="text · click to copy")
+    pins.append(pin)
+
+
+def fetch_title(pid, url):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Gecko Firefox"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            html = r.read(200_000).decode("utf-8", "replace")
+        import html as h, re
+        m = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+        if m:
+            title = h.unescape(" ".join(m.group(1).split()))
+            for suf in (" · GitHub", " - YouTube", " | Reddit"):
+                title = title.removesuffix(suf)
+            title = title.removeprefix("GitHub - ")[:80]
+            pins = load_pins()
+            for p in pins:
+                if p["id"] == pid:
+                    p["title"] = title
+            save_pins(pins)
+    except Exception:
+        pass
+
+
+def pins_view():
+    rows, cur, n = [], [], 0
+    for p in load_pins():
+        q = {"id": p["id"], "title": p.get("title", ""), "sub": p.get("sub", ""), "thumb": p.get("thumb", ""),
+             "icon": ICONS.get(p["type"], ICONS["file"]), "type": p["type"]}
+        cur.append(q); n += 1
+        if len(cur) == 2:
+            rows.append(cur); cur = []
+    if cur:   # pad so a lone pin stays half width
+        rows.append(cur + [{"id": "", "title": "", "sub": "", "thumb": "", "icon": "", "type": "pad"}])
+    return {"rows": rows, "count": n}
+
+
+def cmd_pins(_):
+    last = None
+    while True:
+        try:
+            m = PINS.stat().st_mtime_ns if PINS.exists() else 0
+        except OSError:
+            m = 0
+        if m != last:
+            last = m
+            print(json.dumps(pins_view(), ensure_ascii=False), flush=True)
+        time.sleep(0.4)
+
+
+# ---------------------------------------------------------------- Servers
+LINUX_STATS = r"""
+read -r _ a b c d e f g h _ < /proc/stat; t1=$((a+b+c+d+e+f+g+h)); i1=$((d+e)); sleep 0.4
+read -r _ a b c d e f g h _ < /proc/stat; t2=$((a+b+c+d+e+f+g+h)); i2=$((d+e))
+echo cpu $(( (100*((t2-t1)-(i2-i1)))/((t2-t1)>0?(t2-t1):1) ))
+awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{print "mem",t-a,t}' /proc/meminfo
+df -Pk / | awk 'NR==2{print "disk",$3,$2}'
+awk '{print "up",int($1)}' /proc/uptime
+echo load $(cut -d' ' -f1 /proc/loadavg)
+for s in SERVICES; do echo svc $s $(systemctl is-active $s 2>/dev/null); done
+"""
+
+
+def ssh(host, cmd, timeout=8):
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", host, cmd], capture_output=True, text=True, timeout=timeout)
+
+
+def fmt_up(s):
+    d, h, m = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    return f"{d}d {h}h" if d else (f"{h}h {m}m" if h else f"{m}m")
+
+
+BLANK = {"online": False, "cpu": 0, "mem": 0, "memt": "", "disk": 0, "diskt": "", "up": "", "load": "", "svcs": []}
+
+
+def linux_host(alias, services):
+    out = dict(BLANK)
+    try:
+        r = ssh(alias, LINUX_STATS.replace("SERVICES", " ".join(services)))
+        if r.returncode:
+            return out
+        svcs = []
+        for line in r.stdout.splitlines():
+            k, *v = line.split()
+            if k == "cpu": out["cpu"] = int(v[0])
+            elif k == "mem": out["mem"] = round(100 * int(v[0]) / max(int(v[1]), 1)); out["memt"] = f"{human(int(v[0])*1024)} / {human(int(v[1])*1024)}"
+            elif k == "disk": out["disk"] = round(100 * int(v[0]) / max(int(v[1]), 1)); out["diskt"] = f"{human(int(v[0])*1024)} / {human(int(v[1])*1024)}"
+            elif k == "up": out["up"] = fmt_up(int(v[0]))
+            elif k == "load": out["load"] = v[0]
+            elif k == "svc": svcs.append({"name": v[0], "ok": (v[1] if len(v) > 1 else "") == "active"})
+        out["svcs"] = svcs
+        out["online"] = True
+    except Exception:
+        pass
+    return out
+
+
+def proxmox():
+    out = dict(BLANK, vms=[])
+    try:
+        r = ssh("pve", "pvesh get /nodes/pve/status --output-format json; echo; "
+                       "pvesh get /nodes/pve/qemu --output-format json")
+        if r.returncode:
+            return out
+        st, vms = [json.loads(x) for x in r.stdout.strip().split("\n") if x.strip()][:2]
+        out.update(online=True, cpu=round(st["cpu"] * 100),
+                   mem=round(100 * st["memory"]["used"] / st["memory"]["total"]),
+                   memt=f"{human(st['memory']['used'])} / {human(st['memory']['total'])}",
+                   disk=round(100 * st["rootfs"]["used"] / st["rootfs"]["total"]),
+                   diskt=f"{human(st['rootfs']['used'])} / {human(st['rootfs']['total'])}",
+                   up=fmt_up(st["uptime"]), load=st.get("loadavg", ["?"])[0])
+        for v in sorted(vms, key=lambda v: v["vmid"]):
+            run = v["status"] == "running"
+            out["vms"].append({"id": str(v["vmid"]), "name": v["name"], "on": run,
+                               "cpu": round(v.get("cpu", 0) * 100) if run else 0,
+                               "mem": f"{human(v.get('mem', 0))} / {human(v.get('maxmem', 0))}" if run else human(v.get("maxmem", 0)),
+                               "up": fmt_up(v.get("uptime", 0)) if run else "stopped"})
+    except Exception:
+        pass
+    return out
+
+
+def wings(path, body=None, timeout=4):
+    tok = WINGS_TOKEN.read_text().strip().split(".", 1)[-1]   # Wings wants the token alone, not "<id>.<token>"
+    req = urllib.request.Request(WINGS + path, data=json.dumps(body).encode() if body is not None else None,
+                                 method="POST" if body is not None else "GET")
+    req.add_header("Authorization", f"Bearer {tok}")
+    req.add_header("Accept", "application/json")
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        b = r.read()
+        return json.loads(b) if b else {}
+
+
+def games():
+    if not WINGS_TOKEN.exists():
+        return {"setup": False, "list": [], "ok": False, "err": ""}
+    out = {"setup": True, "list": [], "ok": False, "err": ""}
+    try:
+        for s in wings("/api/servers"):
+            cfg = s.get("configuration", {})
+            u = s.get("utilization", {})
+            state = s.get("state", "offline")
+            out["list"].append({"id": cfg.get("uuid", ""), "name": (cfg.get("meta") or {}).get("name") or cfg.get("uuid", "")[:8],
+                                "state": state, "on": state in ("running", "starting"),
+                                "cpu": round(u.get("cpu_absolute", 0)), "mem": human(u.get("memory_bytes", 0))})
+        out["list"].sort(key=lambda g: (not g["on"], g["name"].lower()))
+        out["ok"] = True
+    except Exception as e:
+        out["err"] = str(e)[:50]
+    return out
+
+
+def cmd_servers(_):
+    with cf.ThreadPoolExecutor(4) as ex:
+        fp = ex.submit(proxmox)
+        fw = ex.submit(linux_host, "web", ["caddy", "nginx"])
+        ft = ex.submit(linux_host, "ptero", ["wings", "docker", "nginx", "mariadb"])
+        fg = ex.submit(games)
+        res = {"pve": fp.result(), "web": fw.result(), "ptero": ft.result(), "games": fg.result(), "loading": False}
+    # web: only show the services that exist/are in use
+    w = res["web"]
+    if w.get("svcs"):
+        w["svcs"] = [s for s in w["svcs"] if s["ok"]] or w["svcs"][:1]
+    print(json.dumps(res, ensure_ascii=False))
+
+
+def cmd_vm(args):
+    vmid, action = args[0], args[1]
+    if action not in ("start", "shutdown", "stop"):
+        return
+    r = ssh("pve", f"qm {action} {shlex.quote(vmid)}", timeout=120)
+    notify(f"VM {vmid}: {action}", "ok" if r.returncode == 0 else r.stderr.strip()[:120])
+
+
+def cmd_game(args):
+    uuid, action = args[0], args[1]
+    try:
+        wings(f"/api/servers/{uuid}/power", {"action": action})
+        notify(f"Game server: {action}", "sent")
+    except Exception as e:
+        notify("Game server power failed", str(e))
+
+
+# ---------------------------------------------------------------- side panel: console + tools
+SEL = CACHE / "console-sel"
+ANSI = __import__("re").compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r")
+
+
+def wings_servers():
+    out = []
+    for s in wings("/api/servers"):
+        cfg = s.get("configuration", {})
+        alloc = (cfg.get("allocations") or {}).get("default") or {}
+        out.append({"id": cfg.get("uuid", ""), "name": (cfg.get("meta") or {}).get("name") or cfg.get("uuid", "")[:8],
+                    "state": s.get("state", "offline"), "image": (cfg.get("container") or {}).get("image", ""),
+                    "ip": alloc.get("ip") or "192.168.1.30", "port": alloc.get("port") or 0})
+    return out
+
+
+def mc_players(ip, port):
+    import struct as st
+
+    def varint(n):
+        b = b""
+        while True:
+            x = n & 0x7F; n >>= 7
+            b += bytes([x | (0x80 if n else 0)])
+            if not n: return b
+
+    def readvar(sk):
+        n = sh = 0
+        while True:
+            x = sk.recv(1)[0]; n |= (x & 0x7F) << sh; sh += 7
+            if not x & 0x80: return n
+    with socket.create_connection((ip, port), timeout=1.5) as sk:
+        host = ip.encode()
+        hs = varint(0) + varint(767) + varint(len(host)) + host + st.pack(">H", port) + varint(1)
+        sk.sendall(varint(len(hs)) + hs + varint(1) + varint(0))
+        readvar(sk); readvar(sk); n = readvar(sk)
+        data = b""
+        while len(data) < n:
+            chunk = sk.recv(n - len(data))
+            if not chunk: break
+            data += chunk
+    j = json.loads(data)
+    pl = j.get("players", {})
+    names = [x.get("name", "") for x in (pl.get("sample") or [])]
+    return f'{pl.get("online", 0)}/{pl.get("max", 0)}', ", ".join(n for n in names if n)[:60]
+
+
+def a2s_players(ip, port):
+    q = b"\xff\xff\xff\xffTSource Engine Query\x00"
+    sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sk.settimeout(1.5)
+    try:
+        sk.sendto(q, (ip, port)); d, _ = sk.recvfrom(4096)
+        if d[4:5] == b"A":                         # challenge
+            sk.sendto(q + d[5:9], (ip, port)); d, _ = sk.recvfrom(4096)
+    finally:
+        sk.close()
+    i = 6
+    strs = []
+    for _ in range(4):                             # name, map, folder, game
+        j = d.index(b"\x00", i); strs.append(d[i:j].decode("utf-8", "replace")); i = j + 1
+    i += 2                                         # app id
+    return f"{d[i]}/{d[i + 1]}", f"map {strs[1]}"
+
+
+def console_json():
+    out = {"sel": "", "name": "", "state": "", "on": False, "lines": "", "players": "", "extra": "", "list": [], "ok": False}
+    if not WINGS_TOKEN.exists():
+        out["lines"] = "Run ~/.local/src/rice/aether-setup.sh to link Wings."
+        return out
+    try:
+        servers = wings_servers()
+    except Exception as e:
+        out["lines"] = f"Wings unreachable: {e}"
+        return out
+    servers.sort(key=lambda g: (g["state"] not in ("running", "starting"), g["name"].lower()))
+    sel = SEL.read_text().strip() if SEL.exists() else ""
+    cur = next((g for g in servers if g["id"] == sel), None) or next((g for g in servers if g["state"] == "running"), None) \
+        or (servers[0] if servers else None)
+    out["list"] = [{"id": g["id"], "name": g["name"], "on": g["state"] in ("running", "starting"),
+                    "sel": bool(cur and g["id"] == cur["id"])} for g in servers]
+    out["ok"] = True
+    if not cur:
+        return out
+    out.update(sel=cur["id"], name=cur["name"], state=cur["state"], on=cur["state"] in ("running", "starting"))
+    try:
+        lines = wings(f"/api/servers/{cur['id']}/logs?size=60").get("data", [])
+    except Exception as e:
+        lines = [f"(logs unavailable: {e})"]
+    clean = []
+    for l in lines:
+        l = ANSI.sub("", l).replace("\t", "  ").rstrip()
+        if not l.strip():
+            continue
+        clean.append(l if len(l) <= 66 else l[:65] + "…")
+    out["lines"] = "\n".join(clean[-24:]) or "(no output yet)"
+    if out["on"] and cur["port"]:
+        try:
+            if "java" in cur["image"]:
+                out["players"], out["extra"] = mc_players(cur["ip"], cur["port"])
+            else:
+                out["players"], out["extra"] = a2s_players(cur["ip"], cur["port"])
+        except Exception:
+            pass
+    return out
+
+
+def cmd_console(args):
+    if args and args[0] == "sel":
+        SEL.write_text(args[1])
+        eww_update(console=console_json())
+        return
+    print(json.dumps(console_json(), ensure_ascii=False))
+
+
+HIST = CACHE / "cmd-history"
+
+
+def cmd_prompt(_):
+    """dmenu grabs the keyboard itself, so typing never leaks into other windows."""
+    c = console_json()
+    if not c["sel"]:
+        return
+    hist = HIST.read_text().splitlines() if HIST.exists() else []
+    short = c["name"].split(":")[0][:24]
+    r = subprocess.run([str(HOME / ".local/bin/dmenu-wal"), "-p", f"{short} ›", "-l", "8"],
+                       input="\n".join(hist), capture_output=True, text=True)
+    text = r.stdout.strip()
+    if r.returncode or not text:
+        return
+    hist = [text] + [h for h in hist if h != text]
+    HIST.write_text("\n".join(hist[:50]))
+    cmd_cmd([text])
+
+
+def cmd_cmd(args):
+    text = " ".join(args).strip()
+    if not text:
+        return
+    try:
+        c = console_json()
+        wings(f"/api/servers/{c['sel']}/commands", {"commands": [text]})
+        time.sleep(0.6)
+        eww_update(console=console_json())
+    except Exception as e:
+        notify("Command failed", str(e))
+
+
+HOSTS = {"pve": "192.168.1.10", "web": "192.168.1.20", "ptero": "192.168.1.30"}
+
+
+def cmd_ping(_):
+    def one(ip):
+        r = subprocess.run(["ping", "-c1", "-W1", ip], capture_output=True, text=True)
+        import re
+        m = re.search(r"time=([\d.]+)", r.stdout)
+        return round(float(m.group(1)), 1) if m else -1
+    with cf.ThreadPoolExecutor(3) as ex:
+        res = dict(zip(HOSTS, ex.map(one, HOSTS.values())))
+    print(json.dumps(res))
+
+
+SERVICES = {"pve": ["pveproxy", "pvedaemon"], "web": ["caddy"], "ptero": ["wings", "nginx", "mariadb"]}
+
+
+def cmd_svc(args):
+    host, svc, action = args[0], args[1], (args[2] if len(args) > 2 else "restart")
+    if svc not in SERVICES.get(host, []):
+        return
+    if action == "logs":
+        subprocess.Popen(["alacritty", "--class", "aether-term", "-T", f"{svc} · {host}", "-e", "ssh", "-t", host,
+                          f"journalctl -f -n 200 -u {svc}"], start_new_session=True)
+        return
+    pre = "" if host == "pve" else "sudo -n "
+    r = ssh(host, f"{pre}systemctl restart {svc}", timeout=60)
+    if r.returncode:
+        err = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "failed"
+        if "password" in err:
+            err = "no permission — run ~/.local/src/rice/aether-setup.sh"
+        notify(f"Restart {svc} failed", err)
+    else:
+        notify(f"Restarted {svc}", f"on {host}")
+
+
+def cmd_side(_):
+    act = subprocess.run(EWW + ["active-windows"], capture_output=True, text=True).stdout
+    if "aetherx" in act:
+        subprocess.run(EWW + ["close", "aetherx"], capture_output=True)
+        eww_update(aex=False)
+        return
+    scr, h = "0", "1386"
+    try:
+        scr, h = (CACHE / "screen").read_text().split()
+    except Exception:
+        pass
+    eww_update(aex=True)
+    subprocess.run(EWW + ["open", "aetherx", "--screen", scr, "--size", f"460x{h}"], capture_output=True)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__); return
+    cmd, args = sys.argv[1], sys.argv[2:]
+    {"drop": cmd_drop, "share": cmd_share, "pin": cmd_pin, "pins": cmd_pins, "servers": cmd_servers,
+     "vm": cmd_vm, "game": cmd_game, "phone": cmd_phone,
+     "console": cmd_console, "cmd": cmd_cmd, "ping": cmd_ping, "svc": cmd_svc, "side": cmd_side, "prompt": cmd_prompt}.get(cmd, lambda a: print(__doc__))(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,8 @@
+#!/bin/sh
+# {"pos":sec,"len":sec,"p":"m:ss","l":"m:ss","shuffle":bool,"loop":"None|Track|Playlist"}
+pos=$(playerctl position 2>/dev/null | cut -d. -f1); pos=${pos:-0}
+len=$(playerctl metadata mpris:length 2>/dev/null); len=$(( ${len:-0} / 1000000 ))
+sh=$(playerctl shuffle 2>/dev/null); [ "$sh" = On ] && sh=true || sh=false
+lp=$(playerctl loop 2>/dev/null); lp=${lp:-None}
+fmt() { printf '%d:%02d' $(( $1 / 60 )) $(( $1 % 60 )); }
+printf '{"pos":%s,"len":%s,"p":"%s","l":"%s","shuffle":%s,"loop":"%s"}\n' "$pos" "$len" "$(fmt "$pos")" "$(fmt "$len")" "$sh" "$lp"
